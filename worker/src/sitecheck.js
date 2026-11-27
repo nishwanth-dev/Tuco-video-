@@ -86,7 +86,8 @@ async function videoCheck(ctx, env, v) {
         const info = inspectMp4(new Uint8Array(await o.arrayBuffer()));
         if (!info.isMp4) warnings.push('the file does not look like an mp4 video');
         else {
-          if (info.fastStart === false) warnings.push('not set up for fast start, so phones must download much of the video before it starts. Use "Make smaller" in Loopy, or re-save it with fast start');
+          // A small file (under 2 MB) downloads in a moment, so only bigger files are worth a warning.
+          if (info.fastStart === false && head && head.size > 2 * 1048576) warnings.push('not set up for fast start, so phones must download much of the video before it starts. Use "Make smaller" in Loopy, or re-save it with fast start');
           const odd = info.codecs.filter((c) => c !== 'avc');
           if (odd.length && !info.codecs.includes('avc')) warnings.push(`the video uses ${odd.join('/').toUpperCase()}, which some phones cannot play. H.264 plays everywhere`);
         }
