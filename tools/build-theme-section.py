@@ -354,6 +354,9 @@ if len(sys.argv) >= 4:
         if holdclass: txt = txt.replace("{%- assign wid = block.settings.widget_id | strip -%}", "{%- assign wid = block.settings.widget_id | strip -%}\n" + prelude, 1)
         txt = txt.replace('      data-widget="{{ wid | escape }}"\n', '      data-widget="{{ wid | escape }}"\n' + holdclass, 1).replace('Loopy Video app block', bname + ' app block').replace("Loopy Video: enter", bname + ": enter")
         txt = txt.replace('@@ATTRS@@', attrs_b).replace('@@SCRIPT@@', SCRIPT).replace('@@SCHEMA@@', json.dumps({'name': bname, 'target': 'section', 'settings': bs}, indent=2))
+        if bhandle == 'loopy-carousel':
+            # a product's own Loopy widget ID (product field custom.loopy_widget_id) wins; otherwise the ID typed in the block settings is used
+            txt = txt.replace("{%- assign wid = block.settings.widget_id | strip -%}", "{%- comment -%} A product's own Loopy widget ID (product field custom.loopy_widget_id) is used when it is filled in; otherwise the widget ID typed in this block's settings. {%- endcomment -%}\n{%- assign wid = block.settings.widget_id | strip -%}\n{%- assign product_wid = product.metafields.custom.loopy_widget_id.value | strip -%}\n{%- if product_wid != blank -%}{%- assign wid = product_wid -%}{%- endif -%}", 1)
         open(os.path.join(os.path.dirname(sys.argv[2]), bhandle + '.liquid'), 'w').write(txt)
         print(f'wrote {bhandle}: {sum(1 for y in bs if y.get("id"))} settings')
     embed_schema = {'name': 'Loopy floating video', 'target': 'body', 'settings': [
