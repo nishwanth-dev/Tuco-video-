@@ -221,15 +221,24 @@ test.after(() => fx.close());
 // ---------------- Instagram ----------------
 const igMedia = [];
 for (let i = 1; i <= 22; i++) igMedia.push({ id: `ig${i}`, caption: `Reel ${i}\nsecond line`, media_type: i % 7 === 0 ? 'IMAGE' : 'VIDEO', media_url: i === 5 ? 'http://localhost:8090/files/DEAD.mp4' : `http://localhost:8090/files/ig${i}.mp4`, thumbnail_url: `http://localhost:8090/files/ig${i}.jpg`, timestamp: '2026-10-01T00:00:00+0000' });
+// Posts the sync must leave out (an ad, a post owned by another account, a credit-line repost) plus one normal post by the account itself.
+const igExtra = (id, caption, more = {}) => ({ id, caption, media_type: 'VIDEO', media_url: `http://localhost:8090/files/${id}.mp4`, thumbnail_url: `http://localhost:8090/files/${id}.jpg`, timestamp: '2026-10-01T00:00:00+0000', username: 'tuco__kids', media_product_type: 'REELS', ...more });
+igMedia.push(igExtra('ig23', 'Paid ad creative', { media_product_type: 'AD' }), igExtra('ig24', 'Someone elses reel', { username: 'some_other_brand' }), igExtra('ig25', '📷 by @creator Thanks @otherbrand for sending'), igExtra('ig26', 'Our own new reel'));
+let igList = igMedia; let igRejectNewFields = false;
 const ig = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://localhost:8090');
   const send = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (u.pathname === '/refresh_access_token') return send({ access_token: 'refreshed-token' });
+  if (u.pathname === '/me') return send({ id: '1', username: 'tuco__kids' });
   if (u.pathname === '/me/media') {
     if (u.searchParams.get('access_token') === 'revoked') { res.writeHead(401); return res.end('{}'); }
+    const fields = u.searchParams.get('fields') || '';
+    const full = fields.includes('media_product_type');
+    if (igRejectNewFields && full) { res.writeHead(400); return res.end('{"error":{"code":100,"message":"nonexisting field"}}'); }
     const page = Number(u.searchParams.get('page') || 0);
-    const slice = igMedia.slice(page * 10, page * 10 + 10);
-    return send({ data: slice, paging: page < 2 ? { next: `http://localhost:8090/me/media?page=${page + 1}&access_token=${u.searchParams.get('access_token')}` } : {} });
+    // like the real service, only the fields that were asked for come back
+    const slice = igList.slice(page * 10, page * 10 + 10).map((m) => (full ? m : (({ username, media_product_type, permalink, ...rest }) => rest)(m)));
+    return send({ data: slice, paging: page < 2 ? { next: `http://localhost:8090/me/media?page=${page + 1}&fields=${fields}&access_token=${u.searchParams.get('access_token')}` } : {} });
   }
   const m = u.pathname.match(/^\/files\/(ig\d+)\.(mp4|jpg)$/);
   if (m && m[1] !== 'DEAD') { const b = Buffer.alloc(30000, 7); res.writeHead(200, { 'content-type': m[2] === 'mp4' ? 'video/mp4' : 'image/jpeg', 'content-length': b.length }); return res.end(b); }
@@ -253,6 +262,32 @@ test('instagram: syncs reels in batches of 15, skips photos and dead links, neve
   assert.ok(got.every((v) => v.title.indexOf('\n') === -1 && v.size > 0 && v.url.includes('/media/')));
   const poster = got.find((v) => v.poster);
   assert.ok(poster, 'thumbnails are copied too'); assert.equal((await fetch(poster.poster)).status, 200);
+});
+
+test('instagram: ads, posts owned by other accounts and credit-line reposts are left out, and the rest still copy', async (t) => {
+  const got = await videosBySource('instagram');
+  if (!got.length) return t.skip('Instagram test settings are not on this API');
+  const titles = got.map((v) => v.title);
+  assert.ok(titles.includes('Our own new reel'), 'a normal post by the account is copied');
+  for (const bad of ['Paid ad creative', 'Someone elses reel']) assert.ok(!titles.includes(bad), bad + ' must not be copied');
+  assert.ok(!titles.some((x) => x.startsWith('📷 by @')), 'credit-line reposts are not copied');
+  const again = (await api('POST', '/api/sync/instagram')).json;
+  assert.equal(again.ignored, 3, JSON.stringify(again)); assert.equal(again.added, 0, 'ignored posts are never copied later either');
+  assert.equal((await api('GET', '/api/instagram')).json.last.ignored, 3, 'the page can show how many were left out');
+});
+
+test('instagram: if Instagram refuses the extra fields the sync still works with the basic list, and credit-line reposts are still left out', async (t) => {
+  const probe = await api('POST', '/api/sync/instagram');
+  if (probe.json.skipped) return t.skip('Instagram test settings are not on this API');
+  igList = [igExtra('ig27', 'Another own reel'), igExtra('ig28', '📸 by @someone Thanks @otherbrand for sending')];
+  igRejectNewFields = true;
+  try {
+    const r = (await api('POST', '/api/sync/instagram')).json;
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    assert.equal(r.added, 1, JSON.stringify(r)); assert.equal(r.ignored, 1, 'the repost is still recognised from its caption: ' + JSON.stringify(r));
+    const titles = (await videosBySource('instagram')).map((v) => v.title);
+    assert.ok(titles.includes('Another own reel')); assert.ok(!titles.some((x) => x.startsWith('📸 by @')));
+  } finally { igRejectNewFields = false; igList = igMedia; }
 });
 
 test('instagram: the page shows how the last sync went, and the daily switch can be turned off and on', async () => {
