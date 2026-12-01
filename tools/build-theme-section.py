@@ -357,6 +357,13 @@ if len(sys.argv) >= 4:
         if bhandle == 'loopy-carousel':
             # a product's own Loopy widget ID (product field custom.loopy_widget_id) wins; otherwise the ID typed in the block settings is used
             txt = txt.replace("{%- assign wid = block.settings.widget_id | strip -%}", "{%- comment -%} A product's own Loopy widget ID (product field custom.loopy_widget_id) is used when it is filled in; otherwise the widget ID typed in this block's settings. {%- endcomment -%}\n{%- assign wid = block.settings.widget_id | strip -%}\n{%- assign product_wid = product.metafields.custom.loopy_widget_id.value | strip -%}\n{%- if product_wid != blank -%}{%- assign wid = product_wid -%}{%- endif -%}", 1)
+        if bhandle == 'loopy-carousel':
+            # With no widget ID at all (neither the product field nor the block setting) nothing is printed on the storefront: no spacing box,
+            # no preconnect lines, no script. The theme editor still gets the block (so it can be selected) and its hint.
+            for a in ('<style>\n  #loopy-block-', '<link rel="preconnect" href="https://tuco-video-api.tucokids.workers.dev" crossorigin>', '</script>\n\n{% schema %}'): assert a in txt, 'carousel template changed: ' + a
+            txt = txt.replace('<style>\n  #loopy-block-', '{%- if wid != blank or request.design_mode -%}\n<style>\n  #loopy-block-', 1)
+            txt = txt.replace('<link rel="preconnect" href="https://tuco-video-api.tucokids.workers.dev" crossorigin>', '{%- if wid != blank -%}\n<link rel="preconnect" href="https://tuco-video-api.tucokids.workers.dev" crossorigin>', 1)
+            txt = txt.replace('</script>\n\n{% schema %}', '</script>\n{%- endif -%}\n{%- endif -%}\n\n{% schema %}', 1)
         open(os.path.join(os.path.dirname(sys.argv[2]), bhandle + '.liquid'), 'w').write(txt)
         print(f'wrote {bhandle}: {sum(1 for y in bs if y.get("id"))} settings')
     embed_schema = {'name': 'Loopy floating video', 'target': 'body', 'settings': [

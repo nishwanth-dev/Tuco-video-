@@ -8,6 +8,7 @@
 {%- assign product_wid = product.metafields.custom.loopy_widget_id.value | strip -%}
 {%- if product_wid != blank -%}{%- assign wid = product_wid -%}{%- endif -%}
 
+{%- if wid != blank or request.design_mode -%}
 <style>
   #loopy-block-{{ block.id }} { padding-top: calc({{ block.settings.padding_top }}px * 0.75); padding-bottom: calc({{ block.settings.padding_bottom }}px * 0.75); }
   @media screen and (min-width: 750px) { #loopy-block-{{ block.id }} { padding-top: {{ block.settings.padding_top }}px; padding-bottom: {{ block.settings.padding_bottom }}px; } }
@@ -53,6 +54,7 @@
   {%- endif -%}
 </div>
 
+{%- if wid != blank -%}
 <link rel="preconnect" href="https://tuco-video-api.tucokids.workers.dev" crossorigin>
 <link rel="preconnect" href="https://loopy.tucokids.workers.dev" crossorigin>
 <script>
@@ -66,6 +68,8 @@
     document.head.appendChild(s);
   })();
 </script>
+{%- endif -%}
+{%- endif -%}
 
 {% schema %}
 {
