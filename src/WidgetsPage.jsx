@@ -6,6 +6,7 @@ import { fmtDate } from './Videos.jsx';
 import { NEW_LAYOUT } from './layoutSpec.js';
 import { Thumb } from './media.jsx';
 import { TabsContent, TabsPreview, newTabsOverrides } from './TabsEditor.jsx';
+import ProductPicker from './ProductPicker.jsx';
 
 const TYPES = {
   carousel: ['Video Carousel', 'Showcase your best videos in an engaging carousel'],
@@ -108,6 +109,7 @@ function Editor({ widget, videos, settings, onClose, onSave }) {
   const isColl = w.page === 'collection';
   const loadProds = () => !prods.length && searchProducts('').then(setProds).catch(() => {});
   const loadColls = () => !colls.length && listCollections().then(setColls).catch(() => {});
+  useEffect(() => { if ((w.productHandles || []).length) loadProds(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const taggedLabel = isProduct ? "Each product's tagged videos" : isColl ? "Videos tagged to the collection's products" : 'All live tagged videos';
   return (
     <Modal title={widget.id ? 'Manage widget' : 'Create widget'} onClose={onClose} wide>
@@ -145,9 +147,7 @@ function Editor({ widget, videos, settings, onClose, onSave }) {
         <div className="lab">Show on products
           <select value={w.productHandles.length ? 'some' : 'all'} onChange={(e) => { set('productHandles', e.target.value === 'all' ? [] : ['']); loadProds(); }}><option value="all">All products</option><option value="some">Specific products</option></select>
           {w.productHandles.length > 0 && (
-            <select multiple size={6} onFocus={loadProds} value={w.productHandles} onChange={(e) => set('productHandles', [...e.target.selectedOptions].map((o) => o.value))}>
-              {prods.map((p) => <option key={p.handle} value={p.handle}>{p.title}</option>)}
-            </select>
+            <ProductPicker value={w.productHandles} onChange={(v) => set('productHandles', v)} prods={prods} loading />
           )}
         </div>
       )}

@@ -50,10 +50,10 @@ test.before(async () => {
       const page = Number(u.searchParams.get('page') || 1);
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ products: page > 1 ? [] : [
-        { handle: handle2, title: 'Mock Soap', variants: [{ price: '300', available: true, id: 1 }], images: [] },
-        { handle: handle1, title: 'Mock Single', variants: [{ price: '100', available: true, id: 2 }], images: [] },
-        { handle: 'mock-none', title: 'Mock Untagged', variants: [{ price: '50', available: true, id: 3 }], images: [] },
-        { handle: 'mock-big', title: 'Mock Big', variants: [{ price: '1299.00', available: true, id: 21 }], images: [] },
+        { id: 9100001, handle: handle2, title: 'Mock Soap', variants: [{ price: '300', available: true, id: 1 }], images: [] },
+        { id: 9100002, handle: handle1, title: 'Mock Single', variants: [{ price: '100', available: true, id: 2 }], images: [] },
+        { id: 9100003, handle: 'mock-none', title: 'Mock Untagged', variants: [{ price: '50', available: true, id: 3 }], images: [] },
+        { id: 9100004, handle: 'mock-big', title: 'Mock Big', variants: [{ price: '1299.00', available: true, id: 21 }], images: [] },
         { handle: 'mock-paise', title: 'Mock Paise', variants: [{ price: '699.50', compare_at_price: '899.00', available: true, id: 22 }], images: [] },
         { handle: 'mock-shade', title: 'Mock Shade', variants: [{ id: 31, title: 'Rose', price: '299.00', available: true }, { id: 32, title: 'Nude', price: '349.00', available: true }, { id: 33, title: 'Brown', price: '349.00', available: false }], images: [] },
         { handle: 'mock-out', title: 'Mock Out', variants: [{ id: 41, price: '150.00', available: false }], images: [] },
@@ -210,6 +210,42 @@ test('create widget: the video picker and the Show-on list stay visible even wit
   const sizes = await page.evaluate(() => ({ picker: document.querySelector('.modal .vpick').getBoundingClientRect().height, rows: document.querySelectorAll('.modal .arr .arow').length, selects: document.querySelectorAll('.modal .arr .arow select').length }));
   assert.ok(sizes.picker >= 100, 'the picker keeps its height: ' + sizes.picker);
   assert.equal(sizes.rows, 2); assert.equal(sizes.selects, 2, 'each picked video has a Show on choice');
+  await page.close();
+});
+
+test('store products carry the Shopify product ID, and the search finds a product by ID', async () => {
+  const all = (await api('GET', '/api/store/products')).json.products;
+  const soap = all.find((x) => x.handle === handle2);
+  assert.equal(soap.id, '9100001', 'the product ID is included');
+  assert.deepEqual((await api('GET', '/api/store/products?q=9100003')).json.products.map((x) => x.handle), ['mock-none']);
+  assert.deepEqual((await api('GET', '/api/store/products?q=gid://shopify/Product/9100004')).json.products.map((x) => x.handle), ['mock-big'], 'the long Shopify form works too');
+  assert.equal((await api('GET', '/api/store/products?q=zzz-no-such-product')).json.products.length, 0);
+});
+
+test('widget editor: search products by name or ID, tick them, paste a list, and handles the store no longer lists are kept', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const id = (await api('POST', '/api/widgets', { name: 'Picker test set', type: 'carousel', page: 'product', scope: 'custom', enabled: true, videoIds: [vids[0]], productHandles: [handle2, 'gone-draft-product'] })).json.id;
+  const page = await open('w:product');
+  await page.evaluate(() => { const r = [...document.querySelectorAll('tbody tr')].find((x) => /Picker test set/.test(x.innerText)); [...r.querySelectorAll('button')].find((b) => /Manage Widget/.test(b.innerText)).click(); }); await sleep(1500);
+  const txt = (sel) => page.evaluate((sel) => (document.querySelector(sel) || {}).innerText || '', sel);
+  const rows = () => page.evaluate(() => [...document.querySelectorAll('.modal .pplist .pp')].map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+  const type = async (t) => { await page.evaluate((t) => { const i = document.querySelector('.modal .ppick .vsearch'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, t); i.dispatchEvent(new Event('input', { bubbles: true })); }, t); await sleep(250); };
+  const tick = async (name) => { await page.evaluate((name) => { const r = [...document.querySelectorAll('.modal .pplist .pp')].find((x) => x.innerText.includes(name)); r.querySelector('input').click(); }, name); await sleep(200); };
+  assert.match(await txt('.modal .ppcount'), /2 selected/, 'both saved handles count, including the one the store no longer lists');
+  assert.match(await txt('.modal .ppunk'), /1 selected product is not in the store/, 'the missing one is shown, not hidden');
+  await type('9100003'); let r = await rows(); assert.equal(r.length, 1, 'search by product ID'); assert.match(r[0], /Mock Untagged/);
+  await tick('Mock Untagged'); assert.match(await txt('.modal .ppcount'), /3 selected/);
+  await type('mock single'); r = await rows(); assert.equal(r.length, 1, 'search by name'); assert.match(r[0], /Mock Single/);
+  await type('zzz'); assert.match(await txt('.modal .pplist'), /No product matches/);
+  await type('mock-big'); r = await rows(); assert.equal(r.length, 1, 'search by handle');
+  await type('');
+  await page.evaluate(() => [...document.querySelectorAll('.modal .ppbar button')].find((b) => /Paste a list/.test(b.innerText)).click()); await sleep(300);
+  await page.evaluate(() => { const t = document.querySelector('.modal .ppaste textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, '9100004\nnot-a-product\n9100003'); t.dispatchEvent(new Event('input', { bubbles: true })); }); await sleep(250);
+  await page.evaluate(() => [...document.querySelectorAll('.modal .ppaste button')].find((b) => /Add to list/.test(b.innerText)).click()); await sleep(300);
+  const note = await txt('.modal .ppnote'); assert.match(note, /1 added/); assert.match(note, /1 already on the list/); assert.match(note, /Not found: not-a-product/);
+  assert.match(await txt('.modal .ppcount'), /4 selected/);
+  await page.evaluate(() => [...document.querySelectorAll('.modal button')].find((b) => /Save widget/.test(b.innerText)).click()); await sleep(1200);
+  const saved = (await widgetOf(id)).productHandles.sort();
+  assert.deepEqual(saved, ['gone-draft-product', 'mock-big', 'mock-none', handle2].sort(), 'the picks are saved and the store-missing handle is kept');
   await page.close();
 });
 

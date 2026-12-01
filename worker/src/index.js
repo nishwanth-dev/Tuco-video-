@@ -231,7 +231,7 @@ async function loadCatalog(env) {
     const d = low ? dealOf(low.price, low.compare_at_price) : { was: 0, off: 0 };
     const multi = vs.length > 1 && !(vs.length === 1 && /default title/i.test(vs[0].title || ''));
     const variants = multi ? vs.slice(0, 40).map((x) => { const dd = dealOf(x.price, x.compare_at_price); return { id: x.id, title: String(x.title || '').slice(0, 80), price: rupee(x.price), compare: dd.was ? rupee(dd.was) : '', off: dd.off, available: !!x.available }; }) : [];
-    return { handle: p.handle, title: p.title, price: low ? rupee(low.price) : '', from, compare: d.was ? rupee(d.was) : '', off: d.off, image: p.images?.[0]?.src || '', available: av.length > 0, variantId: av[0] ? av[0].id : null, variants };
+    return { id: String(p.id || ''), handle: p.handle, title: p.title, price: low ? rupee(low.price) : '', from, compare: d.was ? rupee(d.was) : '', off: d.off, image: p.images?.[0]?.src || '', available: av.length > 0, variantId: av[0] ? av[0].id : null, variants };
   });
   CATALOG = { t: Date.now(), map: Object.fromEntries(list.map((p) => [p.handle, p])), list };
   return CATALOG;
@@ -522,7 +522,7 @@ async function handle(req, env, ctx) {
     const s = (url.searchParams.get('q') || '').toLowerCase();
     let list;
     try { ({ list } = await catalog(env)); } catch { return json({ error: 'Could not read the product list from your store right now. You can still paste product links, or try again in a minute.' }, 502, cors); }
-    return json({ products: (s ? list.filter((x) => x.title.toLowerCase().includes(s) || x.handle.includes(s)) : list).map(({ variants, ...r }) => r) }, 200, cors);
+    return json({ products: (s ? list.filter((x) => x.title.toLowerCase().includes(s) || x.handle.includes(s) || (x.id && x.id === s.replace(/^gid:\/\/shopify\/product\//, ''))) : list).map(({ variants, ...r }) => r) }, 200, cors);
   }
   if (p === '/api/store/collections' && req.method === 'GET') {
     let collections = [];
