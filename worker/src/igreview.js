@@ -33,9 +33,16 @@ export async function reviewItems(env, catalogFn) {
   const { results } = await env.DB.prepare("SELECT id,title,url,poster,source_id,created_at FROM videos WHERE source='instagram' AND archived=0 AND products='[]' ORDER BY created_at DESC LIMIT 60").all();
   let list = [];
   try { list = (await catalogFn(env)).list || []; } catch { list = []; }
+  // All the saved captions in one lookup (one query instead of one per video, which was slow and could overload the database).
+  const caps = new Map();
+  if (results.length) {
+    const keys = results.map((r) => 'igcap:' + r.source_id);
+    const { results: rows } = await env.DB.prepare(`SELECT k,v FROM kv WHERE k IN (${keys.map(() => '?').join(',')})`).bind(...keys).all();
+    for (const row of rows) caps.set(row.k, row.v);
+  }
   const items = [];
   for (const r of results) {
-    const caption = (await kvGet(env, 'igcap:' + r.source_id)) || r.title;
+    const caption = caps.get('igcap:' + r.source_id) || r.title;
     items.push({ id: r.id, title: r.title, url: r.url, poster: r.poster, createdAt: r.created_at, suggestions: suggestProducts(caption + ' ' + r.title, list) });
   }
   return { items, catalogOk: list.length > 0 };
