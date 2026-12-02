@@ -651,15 +651,28 @@ async function handle(req, env, ctx) {
       liveWidgets = lids.length; wf = lids.length ? ` AND widget IN (${lids.map((i) => `'${i}'`).join(',')})` : ' AND 0';
     }
     const T = "SUM(type='impression') AS impressions, SUM(type='play') AS plays, SUM(CASE WHEN type='watch' THEN secs ELSE 0 END) AS secs, SUM(type='atc') AS atc, SUM(type='like') AS likes, SUM(type='share') AS shares";
-    const [perVideo, perWidget, daily, byDevice, bySource, sales, salesByVideo] = await Promise.all([
-      q(`SELECT video_id, ${T} FROM events WHERE at>=?${wf} GROUP BY video_id`),
-      q(`SELECT widget, ${T} FROM events WHERE at>=? AND widget!=''${wf} GROUP BY widget`),
-      q(`SELECT strftime('%Y-%m-%d', at/1000, 'unixepoch') AS day, SUM(type='play') AS plays, SUM(type='atc') AS atc FROM events WHERE at>=?${wf} GROUP BY day ORDER BY day`),
-      q(`SELECT device, ${T} FROM events WHERE at>=? AND device!=''${wf} GROUP BY device`),
-      q(`SELECT src, ${T} FROM events WHERE at>=? AND src!=''${wf} GROUP BY src ORDER BY plays DESC LIMIT 12`),
-      q('SELECT COUNT(DISTINCT order_id) AS orders, COALESCE(SUM(amount),0) AS revenue FROM order_attrib WHERE at>=?'),
-      q('SELECT video_id, COUNT(DISTINCT order_id) AS orders, SUM(amount) AS revenue FROM order_attrib WHERE at>=? GROUP BY video_id'),
-    ]);
+    // The events table is large, so it is read twice only (not once per table below) and one query after the other, so a busy moment
+    // cannot overload the database. Everything else is added up here.
+    const byVideoWidgetDevice = await q(`SELECT video_id, widget, device, ${T} FROM events WHERE at>=?${wf} GROUP BY video_id, widget, device`);
+    const byDaySource = await q(`SELECT strftime('%Y-%m-%d', at/1000, 'unixepoch') AS day, src, ${T} FROM events WHERE at>=?${wf} GROUP BY day, src`);
+    const sales = await q('SELECT COUNT(DISTINCT order_id) AS orders, COALESCE(SUM(amount),0) AS revenue FROM order_attrib WHERE at>=?');
+    const salesByVideo = await q('SELECT video_id, COUNT(DISTINCT order_id) AS orders, SUM(amount) AS revenue FROM order_attrib WHERE at>=? GROUP BY video_id');
+    const N = ['impressions', 'plays', 'secs', 'atc', 'likes', 'shares'];
+    const roll = (rows, key, keep = () => true) => {
+      const m = new Map();
+      for (const r of rows) {
+        if (!keep(r)) continue;
+        const k = r[key]; let o = m.get(k);
+        if (!o) { o = { [key]: k }; for (const f of N) o[f] = 0; m.set(k, o); }
+        for (const f of N) o[f] += Number(r[f]) || 0;
+      }
+      return [...m.values()].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0));
+    };
+    const perVideo = roll(byVideoWidgetDevice, 'video_id');
+    const perWidget = roll(byVideoWidgetDevice, 'widget', (r) => r.widget !== '' && r.widget !== null);
+    const byDevice = roll(byVideoWidgetDevice, 'device', (r) => r.device !== '' && r.device !== null);
+    const bySource = roll(byDaySource, 'src', (r) => r.src !== '' && r.src !== null).sort((a, b) => b.plays - a.plays).slice(0, 12);
+    const daily = roll(byDaySource, 'day').map((r) => ({ day: r.day, plays: r.plays, atc: r.atc }));
     // null means the order webhook has not reported anything yet (or migration 005 has not been run).
     let storeSales = null;
     try { const r = await env.DB.prepare('SELECT COUNT(*) AS orders, COALESCE(SUM(amount),0) AS revenue FROM store_orders WHERE at>=?').bind(since).first(); if (r && r.orders) storeSales = r; } catch {}

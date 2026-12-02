@@ -199,6 +199,37 @@ test('analytics: counts match what was sent', async () => {
   assert.equal((await call('GET', '/api/analytics?days=99999')).status, 200);
 });
 
+test('analytics: every section adds up the same events (video, widget, device, source, day), and empty widget or source is left out where it should be', async () => {
+  const vid = await mkVideo({ title: 'Sections', status: 'live' });
+  const send = async (type, n, extra) => { for (let left = n; left > 0; left -= 50) await call('POST', '/api/public/events', { auth: false, headers: { origin: STORE, 'content-type': 'text/plain' }, raw: JSON.stringify(Array.from({ length: Math.min(50, left) }, () => ({ type, videoId: vid, ...extra }))) }); };
+  const by = (arr, key) => Object.fromEntries(arr.map((r) => [r[key], r]));
+  const before = (await call('GET', '/api/analytics?days=30')).json;
+  await send('play', 150, { device: 'mobile', widget: 'qaWidget', src: 'qa-big' });
+  await send('play', 7, { device: 'desktop', widget: 'qaWidget', src: '' });
+  await send('play', 3, { device: 'mobile' });
+  await send('impression', 5, { device: 'mobile', widget: 'qaWidget', src: 'qa-big' });
+  const after = (await call('GET', '/api/analytics?days=30')).json;
+  const v = after.perVideo.find((r) => r.video_id === vid);
+  assert.equal(v.plays, 160, 'video total counts events with and without a widget'); assert.equal(v.impressions, 5);
+  const w = after.perWidget.find((r) => r.widget === 'qaWidget');
+  assert.equal(w.plays, 157); assert.equal(w.impressions, 5);
+  assert.ok(!after.perWidget.some((r) => r.widget === '' || r.widget === null), 'events with no widget are not a widget row');
+  const bd = by(before.byDevice, 'device'), ad = by(after.byDevice, 'device');
+  assert.equal(ad.mobile.plays - (bd.mobile ? bd.mobile.plays : 0), 153); assert.equal(ad.desktop.plays - (bd.desktop ? bd.desktop.plays : 0), 7);
+  const src = after.bySource.find((r) => r.src === 'qa-big');
+  assert.equal(src.plays, 150); assert.equal(src.impressions, 5);
+  assert.ok(!after.bySource.some((r) => r.src === '' || r.src === null), 'events with no source are not a source row');
+  assert.ok(after.bySource.length <= 12 && after.bySource.every((r, i, a) => i === 0 || a[i - 1].plays >= r.plays), 'at most 12 sources, busiest first');
+  const today = new Date().toISOString().slice(0, 10);
+  const dd = by(before.daily, 'day'), da = by(after.daily, 'day');
+  assert.equal(da[today].plays - (dd[today] ? dd[today].plays : 0), 160, 'today in the daily chart'); assert.equal(da[today].atc - (dd[today] ? dd[today].atc : 0), 0);
+  assert.deepEqual(Object.keys(after.daily[0]).sort(), ['atc', 'day', 'plays']);
+  assert.deepEqual(Object.keys(after.perVideo[0]).sort(), ['atc', 'impressions', 'likes', 'plays', 'secs', 'shares', 'video_id']);
+  assert.ok(after.daily.every((r, i, a) => i === 0 || a[i - 1].day < r.day), 'days are in order');
+  const total = (a, k) => a.reduce((n, r) => n + r[k], 0);
+  assert.equal(total(after.perVideo, 'plays'), total(after.daily, 'plays'), 'the video table and the daily chart add up to the same plays');
+});
+
 test('order webhook: signature, attribution, store total, idempotency', async () => {
   const vid = await mkVideo({ status: 'live' });
   const oid = Math.floor(Math.random() * 1e9);
