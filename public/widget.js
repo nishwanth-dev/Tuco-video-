@@ -116,7 +116,7 @@
     '.p img{width:52px;height:52px;object-fit:cover;border-radius:8px;flex:none;background:#f3f3f3}.pm{flex:1;min-width:0;font-size:13px;line-height:1.3}.pm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.vsel{display:block;margin:4px 0;max-width:100%;font:500 12px var(--font),sans-serif;padding:6px 8px;border:1px solid #ddd;border-radius:8px;background:#fff;color:#222}',
     '.pm a{color:#666;font-size:11px;text-decoration:underline}.atc{border:0;border-radius:var(--btn-radius);background:var(--brand);color:#222;font:600 12px var(--font),sans-serif;padding:10px 14px;cursor:pointer;white-space:nowrap;flex:none}.atc[disabled]{opacity:.6}',
-    '.b{position:absolute;z-index:3;top:calc(12px + env(safe-area-inset-top));width:40px;height:40px;border-radius:50%;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:16px;cursor:pointer}.x{right:12px}.s{right:60px}',
+    '.b{position:absolute;z-index:3;top:calc(12px + env(safe-area-inset-top));width:40px;height:40px;border-radius:50%;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:16px;cursor:pointer}.x{right:12px}.s{right:60px}.vol{position:absolute;z-index:3;top:calc(12px + env(safe-area-inset-top));right:108px;width:96px;height:40px;margin:0;accent-color:#fff;background:transparent;cursor:pointer}',
     '.side{position:absolute;right:12px;bottom:170px;display:flex;flex-direction:column;gap:10px;z-index:3}.side button{width:42px;height:42px;border-radius:50%;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:17px;cursor:pointer}'
   ].join('');
 
@@ -173,6 +173,7 @@
     var fd = new FormData();
     fd.append('id', variantId); fd.append('quantity', '1');
     fd.append('properties[_tuco_video]', ctx.lastVideo || '');
+    if (ctx.widget && ctx.widget.type === 'spotlight' && ctx.widgetId) fd.append('properties[_tuco_widget]', ctx.widgetId);
     fd.append('sections', 'cart-drawer,cart-icon-bubble'); fd.append('sections_url', window.location.pathname);
     return fetch('/cart/add.js', { method: 'POST', body: fd, headers: { Accept: 'application/json' } }).then(function (r) {
       if (!r.ok) throw new Error('add failed');
@@ -267,14 +268,20 @@
     keepAlive(host);
     host.style.setProperty('display', 'block', 'important');
     var root = host.attachShadow({ mode: 'open' });
-    var muted = true;
+    // A Spotlight can open with sound at a low volume: tapping it counts as the shopper's go-ahead, so browsers allow sound.
+    var spo = (ctx.widget && ctx.widget.type === 'spotlight' && s.spotlight) || null;
+    var wantSound = !!(spo && spo.soundOnOpen);
+    var vol = Math.min(1, Math.max(0, (spo && isFinite(Number(spo.openVolume)) ? Number(spo.openVolume) : 35) / 100));
+    // iPhones ignore page volume (it follows the phone's volume buttons), so the slider is only offered where it works.
+    var volOk = (function () { try { var t = document.createElement('video'); t.volume = 0.5; return t.volume === 0.5; } catch (e) { return false; } })();
+    var muted = !wantSound;
     var productRow = function (p, cta) {
       var oos = p.soldOut;
       var pick = p.variants && p.variants.length > 1 ? '<select class="vsel" aria-label="Choose an option">' + p.variants.map(function (x) { return '<option value="' + esc(String(x.id)) + '"' + (x.available ? '' : ' disabled') + (String(x.id) === String(p.variantId) ? ' selected' : '') + '>' + esc(x.title + (s.showPrice && x.price ? ' - ' + x.price : '') + (x.available ? '' : ' (sold out)')) + '</option>'; }).join('') + '</select>' : '';
       return '<div class="p">' + '<img alt="" src="' + U(p.image) + '"><div class="pm"><b>' + esc(p.title) + '</b>' + (s.showPrice ? '<span>' + (p.from ? 'From ' : '') + esc(p.price || '') + '</span> ' : '') + pick +
         '<a href="' + esc(safeUrl(cta.url) || ('/products/' + encodeURIComponent(p.handle))) + '">' + esc(cta.text || s.shopNowText) + '</a></div>' + (s.showAtc ? '<button class="atc"' + (oos ? ' disabled' : '') + '>' + (oos ? 'Sold out' : 'Add to cart') + '</button>' : '') + '</div>';
     };
-    root.innerHTML = '<style>' + cssVars(s) + PLAYER + '</style><div class="m" role="dialog" aria-modal="true" aria-label="Video player"><button class="b x" aria-label="Close">✕</button><button class="b s" aria-label="Sound">🔇</button><div class="reel">' +
+    root.innerHTML = '<style>' + cssVars(s) + PLAYER + '</style><div class="m" role="dialog" aria-modal="true" aria-label="Video player"><button class="b x" aria-label="Close">✕</button><button class="b s" aria-label="Sound">' + (muted ? '🔇' : '🔊') + '</button>' + (wantSound && volOk ? '<input class="vol" type="range" min="0" max="100" value="' + Math.round(vol * 100) + '" aria-label="Volume">' : '') + '<div class="reel">' +
       videos.map(function (v) {
         return '<div class="slide" data-id="' + esc(v.id) + '">' + (ytId(v.url) ? '<iframe data-yt="' + ytId(v.url) + '" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>' : '<video src="' + U(v.url) + '" muted loop playsinline></video>') + '<div class="side"><button class="like" aria-label="Like">♡</button><button class="share" aria-label="Share">↗</button></div><div class="ui"><p class="t">' + esc(v.title) +
           '</p><div class="plist' + (v.products.length > 1 ? ' many' : '') + '">' + v.products.map(function (p) { return productRow(p, { text: v.ctaText, url: v.ctaUrl }); }).join('') + '</div></div></div>';
@@ -320,7 +327,10 @@
       entries.forEach(function (e) {
         var vid = e.target.querySelector('video'), fr = e.target.querySelector('iframe'), id = e.target.getAttribute('data-id');
         if (e.isIntersecting) {
-          if (vid) { vid.muted = muted; vid.play().catch(function () {}); }
+          if (vid) {
+            vid.muted = muted; if (volOk) vid.volume = vol;
+            vid.play().catch(function () { if (!vid.muted) { setMuted(true); vid.play().catch(function () {}); } });
+          }
           if (fr) { fr.src = ytEmbed(fr.getAttribute('data-yt'), false, true); ytShow(fr); }
           watch[id] = Date.now(); track(ctx, { type: 'play', videoId: id });
         } else { if (vid) vid.pause(); if (fr) fr.removeAttribute('src'); flush(id); }
@@ -349,12 +359,17 @@
     window.addEventListener('popstate', onPop);
     root.querySelector('.x').onclick = function () { close(); };
     try { root.querySelector('.x').focus(); } catch (err) { /* ignore */ }
-    root.querySelector('.s').onclick = function (e) { muted = !muted; e.currentTarget.textContent = muted ? '🔇' : '🔊'; slides.forEach(function (sl) {
+    var sndBtn = root.querySelector('.s'), volBar = root.querySelector('.vol');
+    function setMuted(m) {
+      muted = m; sndBtn.textContent = muted ? '🔇' : '🔊';
+      slides.forEach(function (sl) {
         var vv = sl.querySelector('video'), f = sl.querySelector('iframe');
-        if (vv) vv.muted = muted;
+        if (vv) { vv.muted = muted; if (volOk) vv.volume = vol; }
         if (f && f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func: muted ? 'mute' : 'unMute', args: [] }), '*');
       });
-    };
+    }
+    sndBtn.onclick = function () { if (muted && vol === 0) { vol = 0.35; if (volBar) volBar.value = 35; } setMuted(!muted); };
+    if (volBar) volBar.oninput = function () { vol = Number(volBar.value) / 100; setMuted(vol === 0); };
   }
 
   /* ---------- tiles ---------- */

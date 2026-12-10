@@ -18,6 +18,8 @@ bucket_name = "tuco-videos"
 ALLOWED_ORIGINS = "https://tucokids.com,https://www.tucokids.com,https://greenspecialities.myshopify.com"
 STORE_URL = "https://tucokids.com"
 STORE_FALLBACK_URL = "https://greenspecialities.myshopify.com"
+# Nector points for Spotlight orders. The trigger is not secret. Also needed on the Worker (as secrets): NECTOR_API_KEY and NECTOR_WORKSPACE_ID.
+NECTOR_TRIGGER_ID = "642d8fd3-b7f2-40db-877b-489fbc3d6bb8"
 
 # Daily Instagram copy job: 22:00 UTC = 3:30 am India time (can be switched off on the Integrations page).
 [triggers]

@@ -230,6 +230,71 @@ test('analytics: every section adds up the same events (video, widget, device, s
   assert.equal(total(after.perVideo, 'plays'), total(after.daily, 'plays'), 'the video table and the daily chart add up to the same plays');
 });
 
+// ---- Nector points for Spotlight orders (against a pretend Nector, never the real one) ----
+import http from 'node:http';
+const nectorCalls = []; let nectorMode = 'ok';
+const fakeNector = http.createServer((req, res) => {
+  let b = ''; req.on('data', (c) => { b += c; });
+  req.on('end', () => { nectorCalls.push({ url: req.url, method: req.method, headers: req.headers, body: JSON.parse(b || '{}') }); res.writeHead(nectorMode === 'ok' ? 200 : 500, { 'content-type': 'application/json' }); res.end(JSON.stringify(nectorMode === 'ok' ? { ok: true } : { error: 'boom' })); });
+});
+await new Promise((r) => fakeNector.listen(8094, r));
+test.after(() => fakeNector.close());
+const waitFor = async (fn, ms = 4000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+const post = (o) => { const body = JSON.stringify(o); return call('POST', '/api/webhooks/shopify/orders', { auth: false, raw: body, headers: { 'x-shopify-hmac-sha256': sign(body) } }); };
+const rewardOf = async (oid) => (await call('GET', '/api/nector/rewards')).json.rewards.find((r) => r.order_id === String(oid));
+const orderOf = (wid, vid, extra = {}) => ({ id: Math.floor(Math.random() * 1e9) + 1e9, total_price: '500.00', currency: 'INR', created_at: new Date().toISOString(), customer: { id: 7700112233 }, line_items: [{ id: 5, price: '250.00', quantity: 2, total_discount: '0', properties: [{ name: '_tuco_video', value: vid }, { name: '_tuco_widget', value: wid }] }], ...extra });
+
+test('nector: a signed-in customer who buys from a Spotlight gets the trigger once; re-sent orders do not pay twice', async () => {
+  const vid = await mkVideo({ status: 'live' });
+  const w = await mkWidget({ type: 'spotlight', videoIds: [vid] });
+  const o = orderOf(w, vid);
+  nectorCalls.length = 0; nectorMode = 'ok';
+  assert.equal((await post(o)).status, 200);
+  assert.ok(await waitFor(async () => (await rewardOf(o.id))?.status === 'ok'), 'reward recorded');
+  assert.equal(nectorCalls.length, 1, 'one call even though the order has 2 items');
+  const c = nectorCalls[0];
+  assert.equal(c.method, 'POST'); assert.equal(c.url, '/api/v2/merchant/activities');
+  assert.equal(c.headers['x-apikey'], 'nectortestkey'); assert.equal(c.headers['x-workspaceid'], 'ws_test'); assert.equal(c.headers['x-source'], 'web');
+  assert.deepEqual(c.body, { trigger_id: 'trig_test', customer_id: '7700112233' });
+  await post(o); await new Promise((r) => setTimeout(r, 600));
+  assert.equal(nectorCalls.length, 1, 're-sent order is not rewarded twice');
+});
+
+test('nector: guests, non-Spotlight widgets and plain orders are not rewarded', async () => {
+  const vid = await mkVideo({ status: 'live' });
+  const spot = await mkWidget({ type: 'spotlight', videoIds: [vid] });
+  const car = await mkWidget({ type: 'carousel', videoIds: [vid] });
+  nectorCalls.length = 0; nectorMode = 'ok';
+  const guest = orderOf(spot, vid, { customer: undefined });
+  const wrongType = orderOf(car, vid);
+  const plain = { ...orderOf(spot, vid), line_items: [{ id: 9, price: '10.00', quantity: 1, properties: [] }] };
+  const fakeWidget = orderOf('wgt_doesnotexist1', vid);
+  for (const o of [guest, wrongType, plain, fakeWidget]) assert.equal((await post(o)).status, 200);
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(nectorCalls.length, 0, 'Nector was never called');
+  assert.equal((await rewardOf(guest.id))?.status, 'guest');
+  assert.equal(await rewardOf(wrongType.id), undefined);
+});
+
+test('nector: a Nector error is recorded and a re-sent order tries again; the order itself still succeeds', async () => {
+  const vid = await mkVideo({ status: 'live' });
+  const w = await mkWidget({ type: 'spotlight', videoIds: [vid] });
+  const o = orderOf(w, vid);
+  nectorCalls.length = 0; nectorMode = 'down';
+  const r = await post(o);
+  assert.equal(r.status, 200); assert.equal(r.json.credited, 1, 'sales are still credited to the video');
+  assert.ok(await waitFor(async () => (await rewardOf(o.id))?.status === 'failed'));
+  assert.equal(nectorCalls.length, 1);
+  nectorMode = 'ok';
+  await post(o);
+  assert.ok(await waitFor(async () => (await rewardOf(o.id))?.status === 'ok'), 'retry succeeds');
+  assert.equal(nectorCalls.length, 2);
+  const list = await call('GET', '/api/nector/rewards');
+  assert.equal(list.json.on, true);
+  assert.equal(JSON.stringify(list.json).includes('nectortestkey'), false, 'the key is never shown');
+  assert.equal((await call('GET', '/api/nector/rewards', { auth: false })).status, 401);
+});
+
 test('order webhook: signature, attribution, store total, idempotency', async () => {
   const vid = await mkVideo({ status: 'live' });
   const oid = Math.floor(Math.random() * 1e9);

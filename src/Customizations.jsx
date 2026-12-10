@@ -152,6 +152,8 @@ export default function Customizations({ settings, videos, loadSettings, setErro
         {sec === 'spotlight' && <>
           <Field label="Enable Spotlight videos" hint="Founder intros, sale announcements, moment marketing"><Toggle on={s.spotlight.enabled} onChange={(v) => setIn('spotlight', 'enabled', v)} /></Field>
           <Field label="Ultraminimize on Scroll"><Toggle on={s.spotlight.ultraMinimize} onChange={(v) => setIn('spotlight', 'ultraMinimize', v)} /></Field>
+          <Field label="Open with sound" hint="When a shopper taps the Spotlight, the full-screen video starts with sound on (the small corner video stays muted)"><Toggle on={s.spotlight.soundOnOpen ?? true} onChange={(v) => setIn('spotlight', 'soundOnOpen', v)} /></Field>
+          <Field label="Starting volume" hint="Percent, 0 to 100. Shoppers can change it with the slider. iPhones always use the phone's own volume"><input type="number" min="0" max="100" value={s.spotlight.openVolume ?? 35} onChange={(e) => setIn('spotlight', 'openVolume', Math.min(100, Math.max(0, Number(e.target.value) || 0)))} /></Field>
           <Field label="Position" hint="Which corner of the screen"><Sel v={s.spotlight.position} on={(v) => setIn('spotlight', 'position', v)} opts={['left', 'right']} /></Field>
           <Field label="Size Factor"><Num v={s.spotlight.sizeFactor} on={(v) => setIn('spotlight', 'sizeFactor', v)} /></Field>
           <Field label="Distance from bottom on mobile" hint="Pixels. Raise it so the video clears your bottom menu bar"><input type="number" min="0" max="300" value={s.spotlight.bottomOffsetMobile ?? 84} onChange={(e) => setIn('spotlight', 'bottomOffsetMobile', Number(e.target.value))} /></Field>

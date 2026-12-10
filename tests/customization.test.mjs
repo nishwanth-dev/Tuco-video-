@@ -533,3 +533,35 @@ test('smooth start: with a thumbnail the video stays invisible until it plays, t
     assert.equal(await r.page.evaluate(() => getComputedStyle(document.querySelector('[data-tuco-video]').shadowRoot.querySelector('.tile video')).opacity), '1', 'visible once playing');
   } finally { await r.close(); await api('PUT', '/api/videos/' + ids[0], { ...v, poster: v.poster || '' }); }
 });
+
+// ---------------- Spotlight player: sound on open, starting volume, volume slider ----------------
+const playerInfo = (page) => page.evaluate(() => {
+  const host = [...document.querySelectorAll('div')].find((d) => d.shadowRoot && d.shadowRoot.querySelector('.slide'));
+  if (!host) return null;
+  const r = host.shadowRoot, v = r.querySelector('.slide video'), bar = r.querySelector('.vol');
+  return { muted: v.muted, volume: Math.round(v.volume * 100) / 100, btn: r.querySelector('.s').textContent, hasBar: !!bar, barValue: bar ? Number(bar.value) : null };
+});
+const setBar = (page, val) => page.evaluate((x) => { const r = [...document.querySelectorAll('div')].find((d) => d.shadowRoot && d.shadowRoot.querySelector('.slide')).shadowRoot; const b = r.querySelector('.vol'); b.value = String(x); b.dispatchEvent(new Event('input', { bubbles: true })); }, val);
+const openSpot = async (opts) => { const r = await render(browser, ids, { type: 'spotlight', ...opts }); await clickTile(r.page); await new Promise((x) => setTimeout(x, 900)); return r; };
+test('spotlight player: opens with sound at 35% volume and a slider that changes it', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 35 } } });
+  try {
+    const a = await playerInfo(r.page);
+    assert.equal(a.muted, false, 'sound is on'); assert.equal(a.volume, 0.35); assert.equal(a.btn, '🔊'); assert.equal(a.hasBar, true); assert.equal(a.barValue, 35);
+    await setBar(r.page, 70); const b = await playerInfo(r.page); assert.equal(b.volume, 0.7); assert.equal(b.muted, false);
+    await setBar(r.page, 0); const c = await playerInfo(r.page); assert.equal(c.muted, true, 'slider at 0 mutes'); assert.equal(c.btn, '🔇');
+    await setBar(r.page, 40); const d = await playerInfo(r.page); assert.equal(d.muted, false, 'moving the slider up brings sound back'); assert.equal(d.volume, 0.4);
+  } finally { await r.close(); }
+});
+test('spotlight player: the starting volume setting is used', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 50 } } });
+  try { const a = await playerInfo(r.page); assert.equal(a.volume, 0.5); assert.equal(a.barValue, 50); } finally { await r.close(); }
+});
+test('spotlight player: with "open with sound" off it opens muted, with no slider', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await openSpot({ global: { spotlight: { soundOnOpen: false, openVolume: 35 } } });
+  try { const a = await playerInfo(r.page); assert.equal(a.muted, true); assert.equal(a.btn, '🔇'); assert.equal(a.hasBar, false); } finally { await r.close(); }
+});
+test('spotlight player: other widget types still open muted', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await render(browser, ids, { type: 'carousel', global: { spotlight: { soundOnOpen: true, openVolume: 35 } } });
+  try { await clickTile(r.page); await new Promise((x) => setTimeout(x, 900)); const a = await playerInfo(r.page); assert.equal(a.muted, true); assert.equal(a.hasBar, false); } finally { await r.close(); }
+});

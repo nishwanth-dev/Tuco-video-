@@ -1,4 +1,5 @@
 import { runInstagramSync } from './instagram.js';
+import { rewardSpotlightOrder } from './nector.js';
 import { igStatus, setAuto, isAutoOn, reviewItems, approve } from './igreview.js';
 import { runSiteCheck, startCheck, expireStale, getPages, savePages } from './sitecheck.js';
 import { mergeSettings } from './defaults.js';
@@ -429,6 +430,9 @@ async function handle(req, env, ctx) {
       await env.DB.prepare('INSERT OR REPLACE INTO order_attrib (order_id,line_id,video_id,amount,currency,at) VALUES (?,?,?,?,?,?)').bind(String(o.id), String(li.id), String(vid), amount, o.currency || '', Date.parse(o.created_at) || Date.now()).run();
       n++;
     }
+    // Nector points for orders that include a product added from a Spotlight video (runs after the answer, so Shopify is never kept waiting).
+    const nector = rewardSpotlightOrder(env, o).catch(() => 'failed');
+    if (ctx && ctx.waitUntil) ctx.waitUntil(nector); else await nector;
     return json({ ok: true, credited: n });
   }
 
@@ -504,6 +508,12 @@ async function handle(req, env, ctx) {
   if (wm && req.method === 'PUT') { await upsertWidget(env, { ...cleanWidget(await req.json()), id: wm[1] }, false); return json({ ok: true }, 200, cors); }
   if (wm && req.method === 'DELETE') { await env.DB.prepare('DELETE FROM widgets WHERE id=?').bind(wm[1]).run(); return json({ ok: true }, 200, cors); }
 
+  if (p === '/api/nector/rewards' && req.method === 'GET') {
+    const on = !!(env.NECTOR_API_KEY && env.NECTOR_WORKSPACE_ID && env.NECTOR_TRIGGER_ID);
+    let rows = [];
+    try { rows = (await env.DB.prepare('SELECT order_id,customer_id,status,detail,at FROM nector_rewards ORDER BY at DESC LIMIT 50').all()).results; } catch {}
+    return json({ on, rewards: rows }, 200, cors);
+  }
   if (p === '/api/settings' && req.method === 'GET') return json({ settings: await getSettings(env) }, 200, cors);
   if (p === '/api/settings' && req.method === 'PUT') {
     const body = await req.json();
