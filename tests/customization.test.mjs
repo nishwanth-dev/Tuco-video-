@@ -544,7 +544,7 @@ const playerInfo = (page) => page.evaluate(() => {
 const setBar = (page, val) => page.evaluate((x) => { const r = [...document.querySelectorAll('div')].find((d) => d.shadowRoot && d.shadowRoot.querySelector('.slide')).shadowRoot; const b = r.querySelector('.vol'); b.value = String(x); b.dispatchEvent(new Event('input', { bubbles: true })); }, val);
 const openSpot = async (opts) => { const r = await render(browser, ids, { type: 'spotlight', ...opts }); await clickTile(r.page); await new Promise((x) => setTimeout(x, 900)); return r; };
 test('spotlight player: opens with sound at 35% volume and a slider that changes it', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
-  const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 35 } } });
+  const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 35, showVolume: true } } });
   try {
     const a = await playerInfo(r.page);
     assert.equal(a.muted, false, 'sound is on'); assert.equal(a.volume, 0.35); assert.equal(a.btn, '🔊'); assert.equal(a.hasBar, true); assert.equal(a.barValue, 35);
@@ -554,7 +554,7 @@ test('spotlight player: opens with sound at 35% volume and a slider that changes
   } finally { await r.close(); }
 });
 test('spotlight player: the starting volume setting is used', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
-  const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 50 } } });
+  const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 50, showVolume: true } } });
   try { const a = await playerInfo(r.page); assert.equal(a.volume, 0.5); assert.equal(a.barValue, 50); } finally { await r.close(); }
 });
 test('spotlight player: with "open with sound" off it opens muted, with no slider', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
@@ -564,4 +564,8 @@ test('spotlight player: with "open with sound" off it opens muted, with no slide
 test('spotlight player: other widget types still open muted', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
   const r = await render(browser, ids, { type: 'carousel', global: { spotlight: { soundOnOpen: true, openVolume: 35 } } });
   try { await clickTile(r.page); await new Promise((x) => setTimeout(x, 900)); const a = await playerInfo(r.page); assert.equal(a.muted, true); assert.equal(a.hasBar, false); } finally { await r.close(); }
+});
+test('spotlight player: no volume slider unless "show volume slider" is on, but sound still starts at the set volume', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 35, showVolume: false } } });
+  try { const a = await playerInfo(r.page); assert.equal(a.hasBar, false, 'no slider'); assert.equal(a.muted, false); assert.equal(a.volume, 0.35); assert.equal(a.btn, '🔊'); } finally { await r.close(); }
 });
