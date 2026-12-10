@@ -569,3 +569,42 @@ test('spotlight player: no volume slider unless "show volume slider" is on, but 
   const r = await openSpot({ global: { spotlight: { soundOnOpen: true, openVolume: 35, showVolume: false } } });
   try { const a = await playerInfo(r.page); assert.equal(a.hasBar, false, 'no slider'); assert.equal(a.muted, false); assert.equal(a.volume, 0.35); assert.equal(a.btn, '🔊'); } finally { await r.close(); }
 });
+
+// ---------------- Spotlight steps aside while an offer pop-up (Nitro) is open ----------------
+const offerBox = '<div id="nitroPopUpIframeContainer" style="position:fixed;left:0;bottom:0;width:100%;height:100%;z-index:2147483647;backdrop-filter:blur(10px)"><iframe style="width:100%;height:100%;border:0"></iframe></div>';
+const spotState = (page) => page.evaluate(() => {
+  const root = document.querySelector('[data-tuco-video]').shadowRoot, fl = root.querySelector('.fl'), v = root.querySelector('video');
+  return { display: getComputedStyle(fl).display, paused: v ? v.paused : null };
+});
+const addOffer = (page) => page.evaluate((h) => document.body.insertAdjacentHTML('beforeend', h), offerBox);
+const dropOffer = (page) => page.evaluate(() => document.getElementById('nitroPopUpIframeContainer').remove());
+const settle = () => new Promise((x) => setTimeout(x, 1000));
+test('spotlight: steps aside (hidden, video paused) while an offer pop-up is open, and returns when it closes', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await render(browser, ids, { type: 'spotlight' });
+  try {
+    await settle(); const a = await spotState(r.page); assert.notEqual(a.display, 'none', 'visible at first'); assert.equal(a.paused, false, 'playing at first');
+    await addOffer(r.page); await settle(); const b = await spotState(r.page); assert.equal(b.display, 'none', 'hidden under the pop-up'); assert.equal(b.paused, true, 'video paused under the pop-up');
+    await dropOffer(r.page); await settle(); const c = await spotState(r.page); assert.notEqual(c.display, 'none', 'back after the pop-up closes'); assert.equal(c.paused, false, 'playing again');
+    await addOffer(r.page); await settle(); assert.equal((await spotState(r.page)).display, 'none', 'and steps aside again if it reopens');
+  } finally { await r.close(); }
+});
+test('spotlight: if the offer pop-up is already open when the page loads, the spotlight waits for it to close', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await render(browser, ids, { type: 'spotlight' });
+  try {
+    await addOffer(r.page); await r.page.reload({ waitUntil: 'load' }); await settle(); await addOffer(r.page); await settle();
+    assert.equal((await spotState(r.page)).display, 'none');
+    await dropOffer(r.page); await settle(); assert.notEqual((await spotState(r.page)).display, 'none');
+  } finally { await r.close(); }
+});
+test('offer pop-up: carousels and banners are not touched (only the Spotlight steps aside)', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  for (const type of ['carousel', 'banner']) {
+    const r = await render(browser, ids, { type });
+    try {
+      await addOffer(r.page); await settle();
+      const m = await measure(r.page);
+      assert.ok(m.tiles.length > 0 && m.tiles[0].w > 0, type + ' still drawn');
+      const playing = await r.page.evaluate(() => [...document.querySelector('[data-tuco-video]').shadowRoot.querySelectorAll('video')].some((v) => !v.paused));
+      assert.equal(playing, true, type + ' videos keep playing');
+    } finally { await r.close(); }
+  }
+});

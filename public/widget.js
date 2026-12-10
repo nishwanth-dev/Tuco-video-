@@ -693,6 +693,26 @@
     lazyVideos(root, ctx);
     wire(root, ctx, list);
     var box = root.querySelector('.fl');
+    // Offer pop-ups (Nitro) blur the whole page. Some Android phones freeze or draw black blocks when a playing video sits under that blur,
+    // so a Spotlight steps aside while one is open and comes back when it is closed. Spotlight only: no other widget is touched.
+    if (type === 'spotlight' && !ctx.preview) {
+      var offerOpen = function () {
+        var o = document.getElementById('nitroPopUpIframeContainer');
+        if (!o) return false;
+        var cs = getComputedStyle(o);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && o.offsetHeight > 0;
+      };
+      var held = false, vid0 = root.querySelector('video');
+      var checkOffer = function () {
+        var open = offerOpen();
+        if (open === held) return;
+        held = open;
+        if (open) { box.style.setProperty('display', 'none', 'important'); if (vid0) vid0.pause(); }
+        else { box.style.removeProperty('display'); if (vid0) vid0.play().catch(function () { /* the lazy loader starts it */ }); }
+      };
+      checkOffer();
+      setInterval(checkOffer, 400);
+    }
     root.querySelector('.fx').onclick = function (e) { e.stopPropagation(); try { sessionStorage.setItem('tuco_float_closed_' + type, '1'); } catch (err) { /* ignore */ } el.style.display = 'none'; };
     if (cfg.ultraMinimize && !ctx.preview) window.addEventListener('scroll', function () { box.classList.toggle('mini', window.scrollY > 200); }, { passive: true });
   }
