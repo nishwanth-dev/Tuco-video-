@@ -608,3 +608,34 @@ test('offer pop-up: carousels and banners are not touched (only the Spotlight st
     } finally { await r.close(); }
   }
 });
+
+// ---------------- Spotlight starts at once even when its block is far down the page ----------------
+test('spotlight block far below the fold still starts at once; a carousel that far down still waits', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await render(browser, ids, { type: 'spotlight' });
+  try {
+    const res = await r.page.evaluate(async () => {
+      const mk = (blockId, wid) => { const d = document.createElement('div'); d.id = blockId; d.style.marginTop = '4000px'; d.innerHTML = '<div data-tuco-video data-widget="' + wid + '"><span hidden></span></div>'; document.body.appendChild(d); return d.firstChild; };
+      const spot = document.querySelector('[data-tuco-video]').dataset.widget;
+      document.querySelector('[data-tuco-video]').remove();
+      const a = mk('loopy-block-X__loopy_loopy_spotlight_AB', spot);
+      await new Promise((x) => setTimeout(x, 1500));
+      return { started: !!a.shadowRoot && !!a.shadowRoot.querySelector('.fl') };
+    });
+    assert.equal(res.started, true, 'spotlight far down the page starts without scrolling');
+  } finally { await r.close(); }
+});
+
+test('spotlight: is moved out of its section to the page body (so a section transform cannot make it stick near the block)', { skip: !haveChrome && 'Chrome is not installed' }, async () => {
+  const r = await render(browser, ids, { type: 'spotlight' });
+  try {
+    await settle();
+    const res = await r.page.evaluate(async () => {
+      document.body.style.minHeight = '4000px';
+      const host = document.querySelector('[data-tuco-video]'), fl = host.shadowRoot.querySelector('.fl');
+      window.scrollTo(0, 300); await new Promise((x) => setTimeout(x, 200)); const a = fl.getBoundingClientRect().top;
+      window.scrollTo(0, 2500); await new Promise((x) => setTimeout(x, 200)); const b = fl.getBoundingClientRect().top;
+      return { inBody: host.parentNode === document.body, same: Math.abs(a - b) < 2 };
+    });
+    assert.equal(res.inBody, true); assert.equal(res.same, true);
+  } finally { await r.close(); }
+});

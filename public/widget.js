@@ -693,6 +693,10 @@
     lazyVideos(root, ctx);
     wire(root, ctx, list);
     var box = root.querySelector('.fl');
+    // A pinned corner video must not live inside a section: theme effects (a transform / rise-in animation on the section) turn "pinned to the
+    // screen" into "pinned to that section", so the video sticks near its block while the page scrolls. On the live store the Spotlight is moved to
+    // the page body. Not done in the theme editor (it re-draws blocks there) and not for any other widget.
+    if (type === 'spotlight' && !ctx.preview && !(window.Shopify && window.Shopify.designMode) && el.parentNode !== document.body && document.body) document.body.appendChild(el);
     // Offer pop-ups (Nitro) blur the whole page. Some Android phones freeze or draw black blocks when a playing video sits under that blur,
     // so a Spotlight steps aside while one is open and comes back when it is closed. Spotlight only: no other widget is touched.
     if (type === 'spotlight' && !ctx.preview) {
@@ -929,6 +933,10 @@
     keepAlive(el);
     var top = el.getBoundingClientRect().top;
     if (top < window.innerHeight * 2 || !isFinite(top)) { init(el); return; }
+    // A Spotlight floats in the corner, so where its block sits on the page does not matter: start it at once (it would otherwise
+    // wait for the shopper to scroll down to the block). Only Spotlight blocks are affected.
+    var holder = el.closest ? el.closest('[id^="loopy-block-"]') : null;
+    if (holder && /loopy_spotlight/.test(holder.id)) { init(el); return; }
     el.__tucoQ = true; lazyIO.observe(el);
   }
   function boot() { scanBare(); document.querySelectorAll('[data-tuco-video]').forEach(start); }
