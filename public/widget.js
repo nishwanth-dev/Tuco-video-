@@ -167,6 +167,27 @@
   }
   function fmtViews(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n); }
 
+  // Order attribution for the Spotlight: marks the cart (cart attributes travel through checkout and show on the order under "Additional details").
+  // Once per visit, keeps any attributes the cart already has, and never throws. Spotlight widgets only.
+  function markSpotlight(ctx) {
+    if (ctx.preview || !ctx.widget || ctx.widget.type !== 'spotlight' || !ctx.widgetId) return Promise.resolve();
+    try { if (sessionStorage.getItem('tuco_spot_marked') === ctx.widgetId) return Promise.resolve(); } catch (e) { /* ignore */ }
+    var h = { Accept: 'application/json' };
+    return fetch('/cart.js', { headers: h }).then(function (r) { return r.ok ? r.json() : { attributes: {} }; }).then(function (c) {
+      var a = {}, old = (c && c.attributes) || {};
+      Object.keys(old).forEach(function (k) { a[k] = old[k]; });
+      a.loopy_source = 'spotlight'; a.loopy_widget = ctx.widgetId;
+      return fetch('/cart/update.js', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ attributes: a }) });
+    }).then(function (r) {
+      if (r && r.ok) { try { sessionStorage.setItem('tuco_spot_marked', ctx.widgetId); } catch (e) { /* ignore */ } }
+    }).catch(function () { /* attribution must never get in the shopper's way */ });
+  }
+  // Runs fn once the cart is marked, but never keeps the shopper waiting more than about a second.
+  function afterMark(ctx, fn) {
+    var done = false, go = function () { if (!done) { done = true; fn(); } };
+    markSpotlight(ctx).then(go, go); setTimeout(go, 1000);
+  }
+
   // Adds to the real cart; refreshes the theme cart drawer, or goes to the cart page per settings.
   function addToCart(ctx, variantId) {
     if (ctx.preview) return Promise.resolve();
@@ -179,7 +200,8 @@
       if (!r.ok) throw new Error('add failed');
       return r.json();
     }).then(function (state) {
-      if (ctx.settings.cartAction === 'cart_page') { window.location.href = '/cart'; return; }
+      if (ctx.settings.cartAction === 'cart_page') { afterMark(ctx, function () { window.location.href = '/cart'; }); return; }
+      markSpotlight(ctx);
       var drawer = document.querySelector('cart-drawer');
       if (drawer && drawer.renderContents && state.sections) drawer.renderContents(state);
     });
@@ -250,7 +272,7 @@
     var link = String((ctx.settings && ctx.settings.clickLink) || '').trim();
     if (!link || !(/^https?:\/\//i.test(link) || /^\/(?!\/)/.test(link))) return false;
     if (ctx.preview) return true;
-    if (ctx.settings.clickTarget === 'new') window.open(link, '_blank', 'noopener'); else window.location.href = link;
+    if (ctx.settings.clickTarget === 'new') { window.open(link, '_blank', 'noopener'); markSpotlight(ctx); } else afterMark(ctx, function () { window.location.href = link; });
     return true;
   }
   // Whether a click on a video opens the full-screen player: carousels, stories and spotlights do by default; banners and sections do not.
@@ -297,6 +319,14 @@
       var v = videos[i];
       [].slice.call(sl.querySelectorAll('.p')).forEach(function (row, j) {
         var p = v.products[j], btn = row.querySelector('.atc'), sel = row.querySelector('.vsel');
+        // Spotlight: a click through to the product marks the cart first (once per visit), then goes on to the product page.
+        var plink = row.querySelector('a');
+        if (plink && !ctx.preview && ctx.widget && ctx.widget.type === 'spotlight') plink.addEventListener('click', function (e) {
+          if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          if (plink.target === '_blank') { markSpotlight(ctx); return; }
+          try { if (sessionStorage.getItem('tuco_spot_marked') === ctx.widgetId) return; } catch (x) { /* ignore */ }
+          e.preventDefault(); afterMark(ctx, function () { window.location.href = plink.href; });
+        });
         // Products with several sizes or shades: the shopper picks one, the price and the button follow the choice.
         if (sel && btn) sel.onchange = function () {
           var x = p.variants.filter(function (q) { return String(q.id) === sel.value; })[0];
