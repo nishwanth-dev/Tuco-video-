@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { compressVideo, MAX_INPUT } from './compress.js';
-import { saveVideo, deleteVideo, uploadVideo, uploadFile, searchProducts, syncInstagram, reorderVideos } from './api.js';
+import { saveVideo, deleteVideo, uploadVideo, uploadFile, searchProducts, syncInstagram, importInstagramLink, reorderVideos } from './api.js';
 import { Modal, Empty } from './ui.jsx';
 import { Thumb, Player } from './media.jsx';
 
@@ -114,7 +114,7 @@ export default function Videos({ videos, loadVideos, setError }) {
       {tagging && <TagProducts video={tagging} onClose={() => setTagging(null)} onSave={async (products) => { const m = await patch(tagging, { products }); if (!m) setTagging(null); return m; }} />}
       {editing && <EditVideo video={editing} onClose={() => setEditing(null)} onSave={async (v) => { const m = await act(saveVideo)(v); if (!m) setEditing(null); return m; }} />}
       {arranging && <ArrangeVideos videos={videos.filter((v) => !v.archived)} onClose={() => setArranging(false)} onSaved={async () => { setArranging(false); await loadVideos(); }} setError={setError} />}
-      {adding && <AddMedia onClose={() => setAdding(false)} onSaveMany={async (v) => act(saveVideo)(v)} onSave={async (v) => { const m = await act(saveVideo)(v); if (!m) setAdding(false); return m; }} />}
+      {adding && <AddMedia onLink={async (u) => { const r = await importInstagramLink(u); await loadVideos(); return r; }} onClose={() => setAdding(false)} onSaveMany={async (v) => act(saveVideo)(v)} onSave={async (v) => { const m = await act(saveVideo)(v); if (!m) setAdding(false); return m; }} />}
     </>
   );
 }
@@ -239,7 +239,7 @@ function EditVideo({ video, onClose, onSave }) {
 // 15 Oct 2026
 export const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'earlier');
 
-function AddMedia({ onClose, onSave, onSaveMany }) {
+function AddMedia({ onClose, onSave, onSaveMany, onLink }) {
   const [batch, setBatch] = useState(null); // several files chosen at once
   const [squeeze, setSqueeze] = useState('none'); // none | quality | under5
   const [url, setUrl] = useState('');
@@ -250,6 +250,8 @@ function AddMedia({ onClose, onSave, onSaveMany }) {
   const [staged, setStaged] = useState(null);
   const [pct, setPct] = useState(0);
   const [note, setNote] = useState('');
+  const igLink = /^https?:\/\/([\w-]+\.)?instagram\.com\//i.test(url.trim());
+  const addIg = async () => { setBusy(true); setErr(''); setNote('Copying from Instagram...'); try { const r = await onLink(url.trim()); setBusy(false); onClose(); return r; } catch (x) { setErr(x.message || 'Could not add that post.'); setBusy(false); } };
   const send = async (f) => {
     setBusy(true); setErr(''); setNote('');
     try { const up = await uploadFile(f); setUrl(up.url); setSize(up.size || f.size); setStaged(null); if (!title) setTitle(f.name.replace(/\.[^.]+$/, '').replace(/-web$/, '')); } catch (x) { setErr(x.message); }
@@ -322,8 +324,9 @@ function AddMedia({ onClose, onSave, onSaveMany }) {
   return (
     <Modal title="Add Media" onClose={onClose}>
       <label className="lab">Upload video files <span className="muted">(MP4 or MOV. Pick one or several at once. Big files can be shrunk here)</span><input type="file" accept="video/*" multiple onChange={pick} /></label>
-      <label className="lab">or paste a video URL (.mp4)<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://..." /></label>
-      <label className="lab">Title<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label className="lab">or paste a video URL (.mp4) or an Instagram reel / post link<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://..." /></label>
+      {!igLink && <label className="lab">Title<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>}
+      {igLink && <p className="muted">Instagram link: Loopy finds the video on your connected Instagram account and copies it in as a draft, with the post's caption as its title.</p>}
       {staged && !busy && (
         <div className="shrinkbox">
           <p><b>{staged.name}</b> is <SizeBadge bytes={staged.size} inline /> {sizeAdvice(staged.size)}</p>
@@ -336,7 +339,7 @@ function AddMedia({ onClose, onSave, onSaveMany }) {
       {err && <p className="red small">{err}</p>}
       {size > 0 && <p className="muted"><SizeBadge bytes={size} inline /> {sizeAdvice(size)}</p>}
       <p className="muted">The video is saved as a draft. Tag products and set it live afterwards.</p>
-      <div className="row end"><button className="link" onClick={onClose}>Cancel</button><button className="btn" disabled={!/^https:\/\//i.test(url) && !/^http:\/\/localhost/i.test(url) || !title.trim() || busy} onClick={async () => { const m = await onSave({ title: title.trim(), url: url.trim(), poster: '', audience: 'kids', status: 'draft', placements: [], products: [], size }); if (m) setErr(m); }}>Add</button></div>
+      <div className="row end"><button className="link" onClick={onClose}>Cancel</button><button className="btn" disabled={!/^https:\/\//i.test(url) && !/^http:\/\/localhost/i.test(url) || (!igLink && !title.trim()) || busy} onClick={igLink ? addIg : async () => { const m = await onSave({ title: title.trim(), url: url.trim(), poster: '', audience: 'kids', status: 'draft', placements: [], products: [], size }); if (m) setErr(m); }}>Add</button></div>
     </Modal>
   );
 }

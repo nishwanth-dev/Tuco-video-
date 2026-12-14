@@ -240,6 +240,7 @@ const ig = http.createServer((req, res) => {
     const slice = igList.slice(page * 10, page * 10 + 10).map((m) => (full ? m : (({ username, media_product_type, permalink, ...rest }) => rest)(m)));
     return send({ data: slice, paging: page < 2 ? { next: `http://localhost:8090/me/media?page=${page + 1}&fields=${fields}&access_token=${u.searchParams.get('access_token')}` } : {} });
   }
+  if (u.pathname === '/car1/children') return send({ data: [{ id: 'ig301', media_type: 'IMAGE', media_url: 'http://localhost:8090/files/ig301.jpg' }, { id: 'ig302', media_type: 'VIDEO', media_url: 'http://localhost:8090/files/ig302.mp4', thumbnail_url: 'http://localhost:8090/files/ig302.jpg' }, { id: 'ig303', media_type: 'VIDEO', media_url: 'http://localhost:8090/files/ig303.mp4' }] });
   const m = u.pathname.match(/^\/files\/(ig\d+)\.(mp4|jpg)$/);
   if (m && m[1] !== 'DEAD') { const b = Buffer.alloc(30000, 7); res.writeHead(200, { 'content-type': m[2] === 'mp4' ? 'video/mp4' : 'image/jpeg', 'content-length': b.length }); return res.end(b); }
   res.writeHead(404); res.end('nope');
@@ -316,3 +317,32 @@ test('instagram: new reels with no products are listed for review, and approving
 });
 
 test.after(() => { srv.close(); ig.close(); });
+
+// ---------------- Instagram: add one post from its link ----------------
+test('instagram link: copies a reel from its address, a carousel\'s video slides, and says plainly why something cannot be added', async (t) => {
+  const probe = await api('POST', '/api/import/instagram-link', { url: 'not a link' });
+  if (probe.json.error && /not connected|R2/.test(probe.json.error)) return t.skip('Instagram test settings are not on this API: ' + probe.json.error);
+  assert.equal(probe.status, 400); assert.match(probe.json.error, /Instagram post link/);
+  const mk = (id, code, more = {}) => ({ id, caption: 'Link reel ' + code + '\nmore', media_type: 'VIDEO', media_url: `http://localhost:8090/files/${id}.mp4`, thumbnail_url: `http://localhost:8090/files/${id}.jpg`, timestamp: '2026-10-01T00:00:00+0000', username: 'tuco__kids', media_product_type: 'REELS', permalink: `https://www.instagram.com/reel/${code}/`, ...more });
+  const saved = igList;
+  igList = [mk('ig201', 'LINKOK1'), mk('ig202', 'NOFILE1', { media_url: undefined }), { ...mk('car1', 'CARSEL1'), media_type: 'CAROUSEL_ALBUM', media_url: undefined, permalink: 'https://www.instagram.com/p/CARSEL1/' }, { ...mk('ig204', 'PHOTO01'), media_type: 'IMAGE', permalink: 'https://www.instagram.com/p/PHOTO01/' }, ...saved];
+  try {
+    const ok = await api('POST', '/api/import/instagram-link', { url: 'https://www.instagram.com/reel/LINKOK1/?igsh=abc' });
+    assert.equal(ok.status, 201, JSON.stringify(ok.json)); assert.equal(ok.json.added, 1);
+    const again = await api('POST', '/api/import/instagram-link', { url: 'https://www.instagram.com/reel/LINKOK1/' });
+    assert.equal(again.status, 400); assert.match(again.json.error, /already in Loopy/);
+    const nofile = await api('POST', '/api/import/instagram-link', { url: 'https://www.instagram.com/reel/NOFILE1/' });
+    assert.equal(nofile.status, 400); assert.match(nofile.json.error, /does not give out the video file/);
+    const car = await api('POST', '/api/import/instagram-link', { url: 'https://instagram.com/p/CARSEL1/' });
+    assert.equal(car.status, 201, JSON.stringify(car.json)); assert.equal(car.json.added, 2, 'both video slides, not the photo slide');
+    const photo = await api('POST', '/api/import/instagram-link', { url: 'https://www.instagram.com/p/PHOTO01/' });
+    assert.equal(photo.status, 400); assert.match(photo.json.error, /photo/);
+    const miss = await api('POST', '/api/import/instagram-link', { url: 'https://www.instagram.com/reel/ZZZZZZ9/' });
+    assert.equal(miss.status, 400); assert.match(miss.json.error, /not found on the Instagram account/);
+    const got = await videosBySource('instagram');
+    const mine = got.filter((v) => /Link reel/.test(v.title));
+    assert.ok(mine.length >= 3 && mine.every((v) => v.status === 'draft' && v.size > 0 && v.url.includes('/media/')), 'copied in as drafts with a stored file');
+    const noAuth = await fetch(B + '/api/import/instagram-link', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(noAuth.status, 401);
+  } finally { igList = saved; }
+});

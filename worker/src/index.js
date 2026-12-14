@@ -1,4 +1,4 @@
-import { runInstagramSync } from './instagram.js';
+import { runInstagramSync, importInstagramLink } from './instagram.js';
 import { rewardSpotlightOrder } from './nector.js';
 import { igStatus, setAuto, isAutoOn, reviewItems, approve } from './igreview.js';
 import { runSiteCheck, startCheck, expireStale, getPages, savePages } from './sitecheck.js';
@@ -711,6 +711,11 @@ async function handle(req, env, ctx) {
     // A full copy of your data as one file, for backups.
     const all = async (t) => (await env.DB.prepare(`SELECT * FROM ${t}`).all()).results;
     return json({ exportedAt: new Date().toISOString(), videos: await all('videos'), widgets: await all('widgets'), settings: await all('kv') }, 200, { ...cors, 'content-disposition': 'attachment; filename="loopy-backup.json"' });
+  }
+  if (p === '/api/import/instagram-link' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    let r; try { r = await importInstagramLink(env, b && b.url); } catch (e) { r = { error: 'Could not add that post right now. Try again in a minute.' }; }
+    return json(r, r.error ? 400 : 201, cors);
   }
   if (p === '/api/sync/instagram' && req.method === 'POST') return json(await runInstagramSync(env, 'manual'), 200, cors);
   if (p === '/api/instagram' && req.method === 'GET') return json(await igStatus(env, catalog), 200, cors);

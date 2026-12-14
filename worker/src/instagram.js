@@ -57,31 +57,69 @@ export async function syncInstagram(env) {
       const seen = await env.DB.prepare('SELECT 1 FROM videos WHERE source_id=?').bind(m.id).first();
       if (seen) continue;
       if (added.length >= MAX_PER_RUN) { waiting++; continue; }
-      try {
-        const file = await fetch(m.media_url);
-        if (!file.ok) { failed++; continue; }
-        const key = `videos/ig-${m.id}.mp4`;
-        const put = await env.MEDIA.put(key, file.body, { httpMetadata: { contentType: 'video/mp4' } });
-        const title = (m.caption || 'Instagram reel').split('\n')[0].slice(0, 80);
-        const pub = (k) => (env.R2_PUBLIC_URL ? `${env.R2_PUBLIC_URL.replace(/\/$/, '')}/${k}` : `/media/${k}`);
-        const url = pub(key);
-        // Instagram thumbnail links expire, so the poster image is copied into our own storage as well.
-        let poster = '';
-        if (m.thumbnail_url && (/^https:/.test(m.thumbnail_url) || (env.IG_GRAPH_URL && /^http:/.test(m.thumbnail_url)))) {
-          try {
-            const img = await fetch(m.thumbnail_url);
-            if (img.ok) { await env.MEDIA.put(`videos/ig-${m.id}.jpg`, img.body, { httpMetadata: { contentType: 'image/jpeg' } }); poster = pub(`videos/ig-${m.id}.jpg`); }
-          } catch { /* the video is still added without a poster */ }
-        }
-        await env.DB.prepare("INSERT INTO videos (id,title,url,poster,status,placements,products,source,source_id,size,created_at) VALUES (?,?,?,?, 'draft','[]','[]','instagram',?,?,?)")
-          .bind(crypto.randomUUID(), title, url, poster, m.id, put?.size || 0, Date.now()).run();
-        await saveCaption(env, m.id, m.caption);
-        added.push(m.id);
-      } catch { failed++; }
+      try { await saveReel(env, m); added.push(m.id); } catch (e) { failed++; }
     }
     next = body.paging && body.paging.next ? body.paging.next : '';
   }
   return { added: added.length, waiting, failed, ignored };
+}
+
+// Copies one Instagram video (a media object with media_url) into R2 and adds it as a draft. Throws if the file cannot be fetched.
+async function saveReel(env, m) {
+  const file = await fetch(m.media_url);
+  if (!file.ok) throw new Error('fetch ' + file.status);
+  const key = `videos/ig-${m.id}.mp4`;
+  const put = await env.MEDIA.put(key, file.body, { httpMetadata: { contentType: 'video/mp4' } });
+  const title = (m.caption || 'Instagram reel').split('\n')[0].slice(0, 80);
+  const pub = (k) => (env.R2_PUBLIC_URL ? `${env.R2_PUBLIC_URL.replace(/\/$/, '')}/${k}` : `/media/${k}`);
+  const url = pub(key);
+  // Instagram thumbnail links expire, so the poster image is copied into our own storage as well.
+  let poster = '';
+  if (m.thumbnail_url && (/^https:/.test(m.thumbnail_url) || (env.IG_GRAPH_URL && /^http:/.test(m.thumbnail_url)))) {
+    try {
+      const img = await fetch(m.thumbnail_url);
+      if (img.ok) { await env.MEDIA.put(`videos/ig-${m.id}.jpg`, img.body, { httpMetadata: { contentType: 'image/jpeg' } }); poster = pub(`videos/ig-${m.id}.jpg`); }
+    } catch { /* the video is still added without a poster */ }
+  }
+  await env.DB.prepare("INSERT INTO videos (id,title,url,poster,status,placements,products,source,source_id,size,created_at) VALUES (?,?,?,?, 'draft','[]','[]','instagram',?,?,?)")
+    .bind(crypto.randomUUID(), title, url, poster, m.id, put?.size || 0, Date.now()).run();
+  await saveCaption(env, m.id, m.caption);
+}
+
+// "Add by link": finds one of the account's own posts from its address (instagram.com/reel/CODE/, /p/CODE/, /tv/CODE/) and copies its video(s).
+// Works for reels and for posts with several slides (every video slide is copied). Photos have nothing to copy.
+export async function importInstagramLink(env, link) {
+  if (!env.MEDIA) return { error: 'Video storage (R2) is not enabled yet.' };
+  const m = String(link || '').match(/instagram\.com\/(?:[\w.]+\/)?(?:reels?|p|tv)\/([A-Za-z0-9_-]{5,})/i);
+  if (!m) return { error: 'That does not look like an Instagram post link. It should look like https://www.instagram.com/reel/AbC123/' };
+  const code = m[1];
+  if (!env.IG_TOKEN) return { error: 'Instagram is not connected to Loopy yet, so posts cannot be added from a link.' };
+  const token = await refreshToken(env, await getToken(env));
+  let found = null, next = `${graph(env)}/me/media?fields=${FIELDS_FULL}&limit=50&access_token=${token}`;
+  for (let pages = 0; next && pages < 30 && !found; pages++) {
+    const res = await fetch(next);
+    if (!res.ok) return { error: `Instagram did not answer (${res.status}). Try again in a minute.` };
+    const body = await res.json();
+    found = (body.data || []).find((x) => String(x.permalink || '').includes('/' + code));
+    next = body.paging && body.paging.next ? body.paging.next : '';
+  }
+  if (!found) return { error: 'That post was not found on the Instagram account connected to Loopy. Only your own account\'s posts can be added from a link.' };
+  let parts = [];
+  if (found.media_type === 'VIDEO') parts = [found];
+  else if (found.media_type === 'CAROUSEL_ALBUM') {
+    const r = await fetch(`${graph(env)}/${found.id}/children?fields=id,media_type,media_url,thumbnail_url&access_token=${token}`);
+    if (r.ok) parts = ((await r.json()).data || []).filter((c) => c.media_type === 'VIDEO').map((c) => ({ ...c, caption: found.caption }));
+    if (!parts.length) return { error: 'That post has no video in it (only photos), so there is nothing to add.' };
+  } else return { error: 'That post is a photo, not a video, so there is nothing to add.' };
+  const ids = [], already = [], noFile = [];
+  for (const part of parts) {
+    if (await env.DB.prepare('SELECT 1 FROM videos WHERE source_id=?').bind(part.id).first()) { already.push(part.id); continue; }
+    if (!part.media_url) { noFile.push(part.id); continue; }
+    try { await saveReel(env, part); ids.push(part.id); } catch { noFile.push(part.id); }
+  }
+  if (ids.length) return { added: ids.length, already: already.length, missing: noFile.length };
+  if (already.length) return { error: 'This video is already in Loopy.' };
+  return { error: 'Instagram does not give out the video file for this post. This usually happens with reels that use licensed music or are collaborations. Download the video from Instagram and upload it with "Upload video files" instead.' };
 }
 
 // Runs a sync and remembers how it went, so the Integrations page can show the last run.

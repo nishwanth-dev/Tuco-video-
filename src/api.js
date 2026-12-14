@@ -42,6 +42,7 @@ export const saveOrder = (handle, order) => send('PUT', `/api/order/${handle}`, 
 export const searchProducts = (q = '') => req(`/api/store/products?q=${encodeURIComponent(q)}`).then((d) => d.products);
 export const getAnalytics = (days, live = false) => req(`/api/analytics?days=${days}${live ? '&live=1' : ''}`);
 export const syncInstagram = () => send('POST', '/api/sync/instagram', {});
+export const importInstagramLink = (url) => send('POST', '/api/import/instagram-link', { url });
 
 export const listCollections = () => req('/api/store/collections').then((d) => d.collections);
 export const reorderVideos = (ids) => send('PUT', '/api/videos/order', { ids });
